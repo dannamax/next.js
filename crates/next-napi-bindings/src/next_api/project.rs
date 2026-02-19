@@ -710,20 +710,9 @@ pub async fn project_update(
     let options = options.into();
     let container = project.container;
 
-    #[turbo_tasks::function(operation)]
-    async fn project_update_operation(
-        container: ResolvedVc<ProjectContainer>,
-        options: PartialProjectOptions,
-    ) -> Result<Vc<()>> {
-        container.update(options).await?;
-        Ok(Vc::cell(()))
-    }
-
     ctx.turbo_tasks()
         .run(async move {
-            let _ = project_update_operation(container, options)
-                .read_strongly_consistent()
-                .await?;
+            let _ = container.update(options).await?;
             Ok(())
         })
         .or_else(|e| ctx.throw_turbopack_internal_result(&e.into()))
