@@ -1288,31 +1288,6 @@ async fn app_route_filter_for_write_phase(
     ))
 }
 
-#[turbo_tasks::function(operation)]
-async fn has_deferred_entrypoints_operation(
-    container: ResolvedVc<ProjectContainer>,
-) -> Result<Vc<bool>> {
-    let project = container.project();
-    let deferred_entries = project.deferred_entries().owned().await?;
-
-    if deferred_entries.is_empty() {
-        return Ok(Vc::cell(false));
-    }
-
-    let app_project = project.app_project().await?;
-    let has_deferred = if let Some(app_project) = &*app_project {
-        app_project
-            .route_keys()
-            .await?
-            .iter()
-            .any(|route_key| is_deferred_app_route(route_key.as_str(), &deferred_entries))
-    } else {
-        false
-    };
-
-    Ok(Vc::cell(has_deferred))
-}
-
 #[tracing::instrument(level = "info", name = "write all entrypoints to disk", skip_all)]
 #[napi]
 pub async fn project_write_all_entrypoints_to_disk(
@@ -1322,6 +1297,31 @@ pub async fn project_write_all_entrypoints_to_disk(
     let ctx = &project.turbopack_ctx;
     let container = project.container;
     let tt = ctx.turbo_tasks();
+
+    #[turbo_tasks::function(operation)]
+    async fn has_deferred_entrypoints_operation(
+        container: ResolvedVc<ProjectContainer>,
+    ) -> Result<Vc<bool>> {
+        let project = container.project();
+        let deferred_entries = project.deferred_entries().owned().await?;
+
+        if deferred_entries.is_empty() {
+            return Ok(Vc::cell(false));
+        }
+
+        let app_project = project.app_project().await?;
+        let has_deferred = if let Some(app_project) = &*app_project {
+            app_project
+                .route_keys()
+                .await?
+                .iter()
+                .any(|route_key| is_deferred_app_route(route_key.as_str(), &deferred_entries))
+        } else {
+            false
+        };
+
+        Ok(Vc::cell(has_deferred))
+    }
 
     let has_deferred_entrypoints = tt
         .run(async move {
@@ -1335,9 +1335,25 @@ pub async fn project_write_all_entrypoints_to_disk(
     let phase_build_paths = if has_deferred_entrypoints {
         Some(
             tt.run(async move {
-                let project = container.project();
-                let deferred_entries = project.deferred_entries().owned().await?;
-                let entrypoints = project.entrypoints().await?;
+                #[turbo_tasks::value]
+                struct DeferredEntrypointInfo(ReadRef<Entrypoints>, ReadRef<Vec<RcStr>>);
+
+                #[turbo_tasks::function(operation)]
+                async fn deferred_entrypoint_info_operation(
+                    container: ResolvedVc<ProjectContainer>,
+                ) -> Result<Vc<DeferredEntrypointInfo>> {
+                    let project = container.project();
+                    Ok(DeferredEntrypointInfo(
+                        project.entrypoints().await?,
+                        project.deferred_entries().await?,
+                    )
+                    .cell())
+                }
+
+                let DeferredEntrypointInfo(entrypoints, deferred_entries) =
+                    &*deferred_entrypoint_info_operation(container)
+                        .read_strongly_consistent()
+                        .await?;
 
                 Ok(compute_deferred_phase_build_paths(
                     &entrypoints,
