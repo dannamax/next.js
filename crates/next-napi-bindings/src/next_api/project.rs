@@ -103,41 +103,6 @@ fn issue_filter_from_container(container: ResolvedVc<ProjectContainer>) -> Vc<Is
     container.project().issue_filter()
 }
 
-#[turbo_tasks::function(operation)]
-async fn project_new_operation(
-    is_dev: bool,
-    options: ProjectOptions,
-) -> Result<Vc<ProjectContainer>> {
-    let project = ProjectContainer::new(rcstr!("next.js"), is_dev)
-        .to_resolved()
-        .await?;
-    project.initialize(options).await?;
-    Ok(*project)
-}
-
-#[turbo_tasks::function(operation)]
-async fn project_update_operation(
-    container: ResolvedVc<ProjectContainer>,
-    options: PartialProjectOptions,
-) -> Result<Vc<()>> {
-    container.update(options).await?;
-    Ok(Vc::cell(()))
-}
-
-#[turbo_tasks::function(operation)]
-fn project_node_root_path_operation(container: ResolvedVc<ProjectContainer>) -> Vc<FileSystemPath> {
-    container.project().node_root()
-}
-
-#[turbo_tasks::function(operation)]
-async fn source_content_operation(
-    container: ResolvedVc<ProjectContainer>,
-    file_path: RcStr,
-) -> Result<Vc<FileContent>> {
-    let project_path = container.project().project_path().await?;
-    Ok(project_path.fs().root().await?.join(&file_path)?.read())
-}
-
 #[napi(object)]
 #[derive(Clone, Debug)]
 pub struct NapiEnvVar {
@@ -590,6 +555,18 @@ pub fn project_new(
                 });
             }
 
+            #[turbo_tasks::function(operation)]
+            async fn project_new_operation(
+                is_dev: bool,
+                options: ProjectOptions,
+            ) -> Result<Vc<ProjectContainer>> {
+                let project = ProjectContainer::new(rcstr!("next.js"), is_dev)
+                    .to_resolved()
+                    .await?;
+                project.initialize(options).await?;
+                Ok(*project)
+            }
+
             let options = ProjectOptions::from(options);
             let is_dev = options.dev;
             let root_path = options.root_path.clone();
@@ -610,6 +587,13 @@ pub fn project_new(
                         let result = tt
                             .clone()
                             .run(async move {
+                                #[turbo_tasks::function(operation)]
+                                fn project_node_root_path_operation(
+                                    container: ResolvedVc<ProjectContainer>,
+                                ) -> Vc<FileSystemPath> {
+                                    container.project().node_root()
+                                }
+
                                 let mut absolute_benchmark_dir = PathBuf::from(root_path);
                                 absolute_benchmark_dir.push(
                                     &project_node_root_path_operation(container)
@@ -725,6 +709,16 @@ pub async fn project_update(
     let ctx = &project.turbopack_ctx;
     let options = options.into();
     let container = project.container;
+
+    #[turbo_tasks::function(operation)]
+    async fn project_update_operation(
+        container: ResolvedVc<ProjectContainer>,
+        options: PartialProjectOptions,
+    ) -> Result<Vc<()>> {
+        container.update(options).await?;
+        Ok(Vc::cell(()))
+    }
+
     ctx.turbo_tasks()
         .run(async move {
             let _ = project_update_operation(container, options)
@@ -2383,6 +2377,15 @@ pub async fn project_get_source_for_asset(
     let ctx = &project.turbopack_ctx;
     ctx.turbo_tasks()
         .run(async move {
+            #[turbo_tasks::function(operation)]
+            async fn source_content_operation(
+                container: ResolvedVc<ProjectContainer>,
+                file_path: RcStr,
+            ) -> Result<Vc<FileContent>> {
+                let project_path = container.project().project_path().await?;
+                Ok(project_path.fs().root().await?.join(&file_path)?.read())
+            }
+
             let source_content = &*source_content_operation(container, file_path.clone())
                 .read_strongly_consistent()
                 .await?;

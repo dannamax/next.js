@@ -17,25 +17,6 @@ use turbo_tasks::{ReadConsistency, ResolvedVc, TransientInstance, TurboTasks, Vc
 use turbo_tasks_backend::{NoopBackingStorage, TurboTasksBackend};
 use turbo_tasks_malloc::TurboMalloc;
 
-#[turbo_tasks::function(operation)]
-async fn init_project_operation(options: ProjectOptions) -> Result<Vc<ProjectContainer>> {
-    let project = ProjectContainer::new(rcstr!("next-build-test"), options.dev)
-        .to_resolved()
-        .await?;
-    project.initialize(options).await?;
-    Ok(*project)
-}
-
-#[turbo_tasks::function(operation)]
-fn project_entrypoints_operation(project: ResolvedVc<ProjectContainer>) -> Vc<Entrypoints> {
-    project.entrypoints()
-}
-
-#[turbo_tasks::function(operation)]
-fn project_hmr_chunk_names_operation(project: ResolvedVc<ProjectContainer>) -> Vc<Vec<RcStr>> {
-    project.hmr_chunk_names(HmrTarget::Client)
-}
-
 pub async fn main_inner(
     tt: &TurboTasks<TurboTasksBackend<NoopBackingStorage>>,
     strategy: Strategy,
@@ -57,6 +38,15 @@ pub async fn main_inner(
         options.watch.enable = false;
     }
 
+    #[turbo_tasks::function(operation)]
+    async fn init_project_operation(options: ProjectOptions) -> Result<Vc<ProjectContainer>> {
+        let project = ProjectContainer::new(rcstr!("next-build-test"), options.dev)
+            .to_resolved()
+            .await?;
+        project.initialize(options).await?;
+        Ok(*project)
+    }
+
     let project = tt
         .run(async {
             init_project_operation(options)
@@ -66,6 +56,11 @@ pub async fn main_inner(
         .await?;
 
     tracing::info!("collecting endpoints");
+
+    #[turbo_tasks::function(operation)]
+    fn project_entrypoints_operation(project: ResolvedVc<ProjectContainer>) -> Vc<Entrypoints> {
+        project.entrypoints()
+    }
     let entrypoints = tt
         .run(async move {
             project_entrypoints_operation(project)
@@ -281,6 +276,12 @@ async fn hmr(
 ) -> Result<()> {
     tracing::info!("HMR...");
     let session = TransientInstance::new(());
+
+    #[turbo_tasks::function(operation)]
+    fn project_hmr_chunk_names_operation(project: ResolvedVc<ProjectContainer>) -> Vc<Vec<RcStr>> {
+        project.hmr_chunk_names(HmrTarget::Client)
+    }
+
     let idents = tt
         .run(async move {
             project_hmr_chunk_names_operation(project)
@@ -288,6 +289,7 @@ async fn hmr(
                 .await
         })
         .await?;
+
     let start = Instant::now();
     for ident in idents {
         if !ident.ends_with(".js") {
